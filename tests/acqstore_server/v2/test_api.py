@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from acqstore.acq_image.file_loaders.base_file_loader import BaseFileLoader, ReferenceImage
 from acqstore_server.app import create_app
 from acqstore_server.v2.session_store import SessionStore
+from tests.acqstore_server.v2.representative_files import opened_acquisition_fixture
 
 
 def _write_cyx_tif(path: Path, shape: tuple[int, int, int] = (3, 5, 4)) -> np.ndarray:
@@ -39,16 +41,54 @@ def test_v2_open_and_download_selected_channels(tmp_path: Path) -> None:
     assert payload['header']['sizes'] == {'C': 3, 'Y': 5, 'X': 4}
     assert payload['header']['dtype'] == 'uint16'
     assert payload['plane']['shape'] == [5, 4]
-    assert payload['plane']['encoding'] == 'raw-f32-le'
+    assert payload['plane']['layout'] == 'row-major'
     assert [item['index'] for item in payload['channels']] == [2, 0]
 
     for item, source_index in zip(payload['channels'], [2, 0], strict=True):
         binary = client.get(item['dataUrl'])
         assert binary.status_code == 200
         assert binary.headers['cache-control'] == 'no-store'
-        assert int(binary.headers['content-length']) == source[source_index].size * 4
-        decoded = np.frombuffer(binary.content, dtype='<f4').reshape(5, 4)
-        np.testing.assert_array_equal(decoded, source[source_index].astype(np.float32))
+        assert item['dtype'] == 'uint16'
+        assert item['byteOrder'] == 'little'
+        assert item['encoding'] == 'raw-le'
+        assert int(binary.headers['content-length']) == source[source_index].nbytes
+        decoded = np.frombuffer(binary.content, dtype='<u2').reshape(5, 4)
+        np.testing.assert_array_equal(decoded, source[source_index])
+
+
+@pytest.mark.parametrize(
+    'dtype_name',
+    ['uint8', 'int8', 'uint16', 'int16', 'uint32', 'int32', 'float32', 'float64'],
+)
+def test_v2_transport_preserves_each_supported_dtype(dtype_name: str) -> None:
+    source = np.array([[1, 2], [3, 4]], dtype=dtype_name)
+    opened = opened_acquisition_fixture('/virtual/native.tif', channel_indices=(0,), shape=(2, 2))
+    channel = replace(opened.channels[0], source_dtype=str(source.dtype), array=source)
+    opened = replace(opened, source_dtype=str(source.dtype), channels=(channel,))
+    client = TestClient(create_app(open_fn=lambda *_args, **_kwargs: opened))
+
+    response = client.post('/api/v2/open', json={'path': '/virtual/native.tif'})
+
+    assert response.status_code == 200
+    resource = response.json()['channels'][0]
+    assert resource['dtype'] == dtype_name
+    assert resource['byteOrder'] == 'little'
+    binary = client.get(resource['dataUrl'])
+    decoded = np.frombuffer(binary.content, dtype=np.dtype(dtype_name).newbyteorder('<')).reshape(2, 2)
+    np.testing.assert_array_equal(decoded, source)
+
+
+def test_v2_rejects_unsupported_transport_dtype() -> None:
+    opened = opened_acquisition_fixture('/virtual/int64.tif', channel_indices=(0,), shape=(2, 2))
+    source = np.arange(4, dtype=np.int64).reshape(2, 2)
+    channel = replace(opened.channels[0], source_dtype='int64', array=source)
+    opened = replace(opened, source_dtype='int64', channels=(channel,))
+    client = TestClient(create_app(open_fn=lambda *_args, **_kwargs: opened))
+
+    response = client.post('/api/v2/open', json={'path': '/virtual/int64.tif'})
+
+    assert response.status_code == 422
+    assert response.json()['error'] == 'unsupported_transport_dtype'
 
 
 def test_v2_open_loads_all_channels_when_omitted(tmp_path: Path) -> None:
@@ -125,8 +165,9 @@ def test_v2_reference_channels_are_generic(
     assert payload['reference']['plane']['shape'] == [3, 4]
     assert [item['index'] for item in payload['reference']['channels']] == [0, 1]
     binary = client.get(payload['reference']['channels'][1]['dataUrl'])
-    decoded = np.frombuffer(binary.content, dtype='<f4').reshape(3, 4)
-    np.testing.assert_array_equal(decoded, np.full((3, 4), 2, dtype=np.float32))
+    assert payload['reference']['channels'][1]['dtype'] == 'uint16'
+    decoded = np.frombuffer(binary.content, dtype='<u2').reshape(3, 4)
+    np.testing.assert_array_equal(decoded, np.full((3, 4), 2, dtype=np.uint16))
 
 
 def test_v2_validation_and_missing_path() -> None:
@@ -185,7 +226,7 @@ def test_v2_session_metadata_and_explicit_delete(tmp_path: Path) -> None:
     assert session['sessionId'] == session_id
     assert session['channelIndices'] == [0, 1]
     assert session['referenceChannelIndices'] == []
-    assert session['totalBytes'] == source.size * 4
+    assert session['totalBytes'] == source.nbytes
     assert 0 < session['ttlSecondsRemaining'] <= 30.0
 
     deleted = client.delete(f'/api/v2/sessions/{session_id}')
@@ -220,8 +261,9 @@ def test_v2_capabilities_are_sourced_from_acqstore_public_api() -> None:
     assert payload['supportedImportExtensions'] == list(get_supported_import_extensions())
     assert payload['allowedImportExtensions'] == list(get_allowed_import_extensions())
     assert payload['binary'] == {
-        'servedDtype': 'float32',
-        'encoding': 'raw-f32-le',
+        'supportedDtypes': ['uint8', 'int8', 'uint16', 'int16', 'uint32', 'int32', 'float32', 'float64'],
+        'byteOrder': 'little',
+        'encoding': 'raw-le',
         'layout': 'row-major',
         'mediaType': 'application/octet-stream',
     }

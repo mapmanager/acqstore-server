@@ -23,6 +23,16 @@ class ApiModel(BaseModel):
 
 
 ChannelIndex = Annotated[int, Field(ge=0)]
+TransportDtype = Literal[
+    'uint8',
+    'int8',
+    'uint16',
+    'int16',
+    'uint32',
+    'int32',
+    'float32',
+    'float64',
+]
 
 
 class _ChannelSelectionRequest(ApiModel):
@@ -160,8 +170,9 @@ class HealthResponse(BaseModel):
 class BinaryEncodingResponse(ApiModel):
     """Binary transport representation used for served planes."""
 
-    served_dtype: Literal['float32'] = 'float32'
-    encoding: Literal['raw-f32-le'] = 'raw-f32-le'
+    supported_dtypes: list[TransportDtype] = Field(min_length=1)
+    byte_order: Literal['little'] = 'little'
+    encoding: Literal['raw-le'] = 'raw-le'
     layout: Literal['row-major'] = 'row-major'
     media_type: Literal['application/octet-stream'] = 'application/octet-stream'
 
@@ -173,7 +184,7 @@ class CapabilitiesResponse(ApiModel):
     api_version: Literal['v2'] = 'v2'
     supported_import_extensions: list[str]
     allowed_import_extensions: list[str]
-    binary: BinaryEncodingResponse = Field(default_factory=BinaryEncodingResponse)
+    binary: BinaryEncodingResponse
     session_ttl_seconds: float = Field(gt=0)
 
 
@@ -204,7 +215,7 @@ class HeaderResponse(ApiModel):
     shape: list[int]
     dims: list[str]
     sizes: dict[str, int]
-    dtype: str
+    dtype: TransportDtype
     num_channels: int = Field(gt=0)
     physical_units: list[float | None]
     physical_units_labels: list[str]
@@ -217,8 +228,6 @@ class PlaneResponse(ApiModel):
     """Encoding and geometry shared by a collection of channel planes."""
 
     shape: tuple[int, int]
-    served_dtype: Literal['float32'] = 'float32'
-    encoding: Literal['raw-f32-le'] = 'raw-f32-le'
     layout: Literal['row-major'] = 'row-major'
     axes: list[AxisResponse]
 
@@ -235,6 +244,9 @@ class ChannelResponse(ApiModel):
 
     index: ChannelIndex
     name: str
+    dtype: TransportDtype
+    byte_order: Literal['little'] = 'little'
+    encoding: Literal['raw-le'] = 'raw-le'
     byte_length: int = Field(gt=0)
     data_url: str
 
@@ -259,6 +271,9 @@ class ReferenceChannelResponse(ApiModel):
     """One generic reference-image channel binary resource."""
 
     index: ChannelIndex
+    dtype: str
+    byte_order: Literal['little'] = 'little'
+    encoding: Literal['raw-le'] = 'raw-le'
     byte_length: int = Field(gt=0)
     data_url: str
 

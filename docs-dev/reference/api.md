@@ -66,8 +66,9 @@ Example response shape:
   "supportedImportExtensions": [".tif", ".oir"],
   "allowedImportExtensions": [".tif", ".oir"],
   "binary": {
-    "servedDtype": "float32",
-    "encoding": "raw-f32-le",
+    "supportedDtypes": ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64"],
+    "byteOrder": "little",
+    "encoding": "raw-le",
     "layout": "row-major",
     "mediaType": "application/octet-stream"
   },
@@ -155,16 +156,16 @@ Both open endpoints return the same contract:
       {"arrayDimension": 0, "name": "Y", "size": 30000, "step": 0.000535, "unit": "seconds"},
       {"arrayDimension": 1, "name": "X", "size": 24, "step": 0.011414, "unit": "micrometer"}
     ],
-    "servedDtype": "float32",
-    "encoding": "raw-f32-le",
-    "layout": "row-major",
-    "mediaType": "application/octet-stream"
+    "layout": "row-major"
   },
   "channels": [
     {
       "index": 0,
       "name": "Channel 0",
-      "byteLength": 2880000,
+      "dtype": "uint16",
+      "byteOrder": "little",
+      "encoding": "raw-le",
+      "byteLength": 1440000,
       "dataUrl": "/api/v2/sessions/example-session-id/channels/0/data"
     }
   ],
@@ -187,11 +188,11 @@ Content-Type: application/octet-stream
 Cache-Control: no-store
 ```
 
-Decode it as little-endian float32. Validate:
+Decode it using the channel resource's normalized `dtype` and `byteOrder`. Validate:
 
 ```text
 response byte count == channel.byteLength
-float32 sample count == plane.shape[0] * plane.shape[1]
+decoded sample count == plane.shape[0] * plane.shape[1]
 ```
 
 The payload is row-major and has not been transposed by the server.
@@ -206,7 +207,7 @@ Reference binary URL:
 GET /api/v2/sessions/{sessionId}/reference/channels/{channelIndex}/data
 ```
 
-Decode and validate it using `reference.plane` and the selected reference channel's `byteLength`.
+Decode and validate it using `reference.plane` and the selected reference channel's `dtype`, `byteOrder`, and `byteLength`.
 
 ## Session lifecycle
 
@@ -260,6 +261,7 @@ Common codes include:
 cancelled
 path_not_found
 unsupported_format
+unsupported_transport_dtype
 invalid_channel_indices
 channel_out_of_range
 channel_not_found

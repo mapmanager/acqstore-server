@@ -135,25 +135,28 @@ if (buffer.byteLength !== firstChannel.byteLength) {
 }
 ```
 
-The binary contract is row-major, little-endian Float32. Decode it portably with `DataView`:
+The binary contract is row-major and canonical little-endian. Select the typed-array constructor from the channel resource metadata:
 
 ```javascript
-function decodeFloat32LittleEndian(buffer) {
-  if (buffer.byteLength % 4 !== 0) {
-    throw new Error('Float32 payload length must be divisible by four');
+function decodePlaneBuffer(buffer, resource) {
+  const constructors = {
+    uint8: Uint8Array, int8: Int8Array,
+    uint16: Uint16Array, int16: Int16Array,
+    uint32: Uint32Array, int32: Int32Array,
+    float32: Float32Array, float64: Float64Array,
+  };
+  const TypedArray = constructors[resource.dtype];
+  if (!TypedArray) throw new Error(`unsupported transport dtype: ${resource.dtype}`);
+  if (resource.byteOrder !== 'little' || resource.encoding !== 'raw-le') {
+    throw new Error('unsupported binary transport metadata');
   }
-
-  const view = new DataView(buffer);
-  const values = new Float32Array(buffer.byteLength / 4);
-
-  for (let index = 0; index < values.length; index += 1) {
-    values[index] = view.getFloat32(index * 4, true);
+  if (buffer.byteLength % TypedArray.BYTES_PER_ELEMENT !== 0) {
+    throw new Error(`payload is not aligned for ${resource.dtype}`);
   }
-
-  return values;
+  return new TypedArray(buffer);
 }
 
-const values = decodeFloat32LittleEndian(buffer);
+const values = decodePlaneBuffer(buffer, firstChannel);
 const expectedSamples = plane.shape[0] * plane.shape[1];
 
 if (values.length !== expectedSamples) {
@@ -174,7 +177,7 @@ For example, the maintained demo transposes immediately before display because t
 ```javascript
 function transposePlane(values, shape) {
   const [rows, columns] = shape;
-  const transposed = new Float32Array(values.length);
+  const transposed = new values.constructor(values.length);
 
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {

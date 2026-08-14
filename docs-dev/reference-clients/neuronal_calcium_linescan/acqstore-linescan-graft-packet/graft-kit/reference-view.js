@@ -658,7 +658,28 @@ async function fetchPlane(resource, plane) {
   if (buffer.byteLength !== resource.byteLength) {
     throw new Error(`byteLength mismatch: expected ${resource.byteLength}, got ${buffer.byteLength}`);
   }
-  const values = new Float32Array(buffer);
+  const constructors = {
+    uint8: Uint8Array,
+    int8: Int8Array,
+    uint16: Uint16Array,
+    int16: Int16Array,
+    uint32: Uint32Array,
+    int32: Int32Array,
+    float32: Float32Array,
+    float64: Float64Array,
+  };
+  const TypedArray = constructors[resource.dtype];
+  if (!TypedArray) throw new Error(`unsupported transport dtype: ${resource.dtype}`);
+  if (resource.byteOrder !== 'little') {
+    throw new Error(`unsupported byte order: ${resource.byteOrder}`);
+  }
+  if (resource.encoding !== 'raw-le') {
+    throw new Error(`unsupported binary encoding: ${resource.encoding}`);
+  }
+  if (buffer.byteLength % TypedArray.BYTES_PER_ELEMENT !== 0) {
+    throw new Error(`byteLength is not aligned for dtype ${resource.dtype}`);
+  }
+  const values = new TypedArray(buffer);
   const expected = plane.shape[0] * plane.shape[1];
   if (values.length !== expected) {
     throw new Error(`sample count mismatch: expected ${expected}, got ${values.length}`);
@@ -667,7 +688,7 @@ async function fetchPlane(resource, plane) {
 }
 function transposePlane(values, shape) {
   const rows = shape[0], cols = shape[1];
-  const transposed = new Float32Array(values.length);
+  const transposed = new values.constructor(values.length);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       transposed[col * rows + row] = values[row * cols + col];
@@ -1647,7 +1668,7 @@ function planeToRowMajor(values, shape) {
   const rows = shape[0], cols = shape[1];
   const out = new Array(rows);
   for (let r = 0; r < rows; r++) {
-    out[r] = Float32Array.from(values.subarray(r * cols, (r + 1) * cols));
+    out[r] = values.subarray(r * cols, (r + 1) * cols);
   }
   return out;
 }

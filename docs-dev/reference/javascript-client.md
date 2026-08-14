@@ -13,7 +13,7 @@ The default local address is:
 http://127.0.0.1:8767
 ```
 
-The server uses AcqStore and `AcqImage` to open the acquisition. The JavaScript client receives metadata as JSON and image planes as raw float32 binary data.
+The server uses AcqStore and `AcqImage` to open the acquisition. The JavaScript client receives metadata as JSON and image planes as native-dtype binary data in canonical little-endian byte order.
 
 ## First checks
 
@@ -28,7 +28,7 @@ const capabilities = await requestJson(`${API}/capabilities`);
 
 console.log(health.apiVersion);                    // "v2"
 console.log(capabilities.allowedImportExtensions); // runtime AcqStore formats
-console.log(capabilities.binary.encoding);         // "raw-f32-le"
+console.log(capabilities.binary.encoding);         // "raw-le"
 ```
 
 Do not hard-code the supported extension list. It is derived from the AcqStore installation used by the running server.
@@ -82,15 +82,15 @@ A successful open creates a temporary in-memory session and returns:
 - `sessionId`: session used by all binary URLs;
 - `source`: source name, format, dtype, and channel count;
 - `header`: normalized AcqStore acquisition header;
-- `plane`: shape, axes, calibration, and binary encoding for source channels;
-- `channels`: source-channel resources;
+- `plane`: shape, axes, calibration, and row-major layout for source channels;
+- `channels`: source-channel resources with `dtype`, `byteOrder`, and binary URLs;
 - `reference`: optional reference-image plane, channels, and scan-path metadata.
 
 The server returns two-dimensional channel planes. Each channel resource contains a `dataUrl` and exact `byteLength`.
 
 ## Complete reusable JavaScript client
 
-The following code covers health, capabilities, native picking, path opening, float32 decoding, optional display transpose, session inspection, and cleanup.
+The following code covers health, capabilities, native picking, path opening, dtype-aware decoding, optional display transpose, session inspection, and cleanup.
 
 ```javascript
 const SERVER = 'http://127.0.0.1:8767';
@@ -146,17 +146,22 @@ async function openPath(path, {channelIndices} = {}) {
   });
 }
 
-function decodeFloat32LittleEndian(buffer) {
-  if (buffer.byteLength % 4 !== 0) {
-    throw new Error(`Float32 payload byte length must be divisible by 4; got ${buffer.byteLength}`);
+function decodePlaneBuffer(buffer, resource) {
+  const constructors = {
+    uint8: Uint8Array, int8: Int8Array,
+    uint16: Uint16Array, int16: Int16Array,
+    uint32: Uint32Array, int32: Int32Array,
+    float32: Float32Array, float64: Float64Array,
+  };
+  const TypedArray = constructors[resource.dtype];
+  if (!TypedArray) throw new Error(`unsupported transport dtype: ${resource.dtype}`);
+  if (resource.byteOrder !== 'little' || resource.encoding !== 'raw-le') {
+    throw new Error(`unsupported binary contract: ${resource.encoding}/${resource.byteOrder}`);
   }
-
-  const values = new Float32Array(buffer.byteLength / 4);
-  const view = new DataView(buffer);
-  for (let index = 0; index < values.length; index += 1) {
-    values[index] = view.getFloat32(index * 4, true);
+  if (buffer.byteLength % TypedArray.BYTES_PER_ELEMENT !== 0) {
+    throw new Error(`byteLength is not aligned for dtype ${resource.dtype}`);
   }
-  return values;
+  return new TypedArray(buffer);
 }
 
 async function fetchPlane(resource, plane) {
@@ -176,7 +181,7 @@ async function fetchPlane(resource, plane) {
     throw new Error(`byteLength mismatch: expected ${resource.byteLength}, got ${buffer.byteLength}`);
   }
 
-  const values = decodeFloat32LittleEndian(buffer);
+  const values = decodePlaneBuffer(buffer, resource);
   const expectedSamples = plane.shape[0] * plane.shape[1];
   if (values.length !== expectedSamples) {
     throw new Error(`sample count mismatch: expected ${expectedSamples}, got ${values.length}`);
@@ -192,7 +197,7 @@ async function fetchPlane(resource, plane) {
 function transposePlane(values, shape) {
   const rows = shape[0];
   const columns = shape[1];
-  const transposed = new Float32Array(values.length);
+  const transposed = new values.constructor(values.length);
 
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {
@@ -261,7 +266,7 @@ For every source or reference channel:
 
 1. fetch `dataUrl` with `cache: 'no-store'`;
 2. verify the response byte count equals `byteLength`;
-3. decode little-endian float32 values;
+3. validate `encoding` and `byteOrder`, then decode using the resource `dtype`;
 4. verify sample count equals `plane.shape[0] * plane.shape[1]`;
 5. reshape using `plane.shape` in row-major order;
 6. apply any transpose only in the client immediately before display.

@@ -116,7 +116,8 @@ def test_open_response_serializes_json_contract_in_camel_case() -> None:
             ChannelResponse(
                 index=0,
                 name='CH1',
-                byte_length=80,
+                dtype='uint16',
+                byte_length=40,
                 data_url='/api/v2/sessions/abc123/channels/0/data',
             )
         ],
@@ -128,9 +129,11 @@ def test_open_response_serializes_json_contract_in_camel_case() -> None:
     assert payload['source']['numChannels'] == 2
     assert payload['header']['dims'] == ['C', 'Y', 'X']
     assert payload['header']['physicalUnits'][1] == 0.001
-    assert payload['plane']['servedDtype'] == 'float32'
+    assert payload['plane']['layout'] == 'row-major'
     assert payload['plane']['axes'][0]['arrayDimension'] == 0
-    assert payload['channels'][0]['byteLength'] == 80
+    assert payload['channels'][0]['dtype'] == 'uint16'
+    assert payload['channels'][0]['byteOrder'] == 'little'
+    assert payload['channels'][0]['byteLength'] == 40
     assert payload['channels'][0]['dataUrl'].endswith('/channels/0/data')
     assert 'session_id' not in payload
 

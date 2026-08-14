@@ -37,7 +37,7 @@ Before adding another AcqStore call, inspect its implementation in the sibling `
 
 ## Session lifecycle
 
-Opening an acquisition converts selected source/reference planes to raw float32 buffers and stores them in an opaque in-memory session. The response contains binary resource URLs. Sessions expire automatically and can also be explicitly deleted. Session metadata never exposes the binary payloads.
+Opening an acquisition encodes selected source/reference planes in their supported native numeric dtype as canonical little-endian buffers and stores them in an opaque in-memory session. Each resource reports normalized transport metadata and its binary URL. Sessions expire automatically and can also be explicitly deleted. Session metadata never exposes the binary payloads.
 
 ## Orientation
 

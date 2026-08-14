@@ -24,7 +24,7 @@ The demo intentionally exercises the complete baseline client lifecycle:
 4. `GET /api/v2/sessions/{sessionId}`
 5. fetch each source `channels[].dataUrl`
 6. fetch each optional `reference.channels[].dataUrl`
-7. decode raw little-endian float32 data
+7. decode raw little-endian data using each resource's normalized dtype
 8. validate `byteLength` and `plane.shape`
 9. transpose immediately before canvas display
 10. optional reference `scanPath` / `lineRoi` overlay (display-only)

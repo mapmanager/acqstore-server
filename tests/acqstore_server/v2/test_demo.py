@@ -64,6 +64,10 @@ def test_v2_demo_file_exists_and_exercises_client_lifecycle() -> None:
     assert '`${API}/capabilities`' not in sources
     assert 'function transposePlane(values, shape)' in sources
     assert 'const displayPlane = transposePlane(values, plane.shape)' in sources
+    assert 'const TypedArray = constructors[resource.dtype]' in sources
+    assert "resource.byteOrder !== 'little'" in sources
+    assert "resource.encoding !== 'raw-le'" in sources
+    assert 'new values.constructor(values.length)' in sources
     assert 'function renderPlaneBitmap(values, shape, display)' in sources
     assert 'function createImageViewport(canvas, options={})' in sources
     assert 'function createSplitPane({container, first, second, divider' in sources

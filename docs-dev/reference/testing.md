@@ -10,7 +10,7 @@ results or a small fake of the public `AcqImage` surface. These tests cover:
 - request validation and stable error envelopes;
 - forwarding ordered channel selections;
 - JSON serialization and URL construction;
-- little-endian float32 binary transport;
+- native-dtype, canonical little-endian binary transport;
 - session creation, lookup, expiry, and deletion;
 - reference-image HTTP behavior;
 - OpenAPI and maintained-client contracts.

@@ -180,11 +180,11 @@ actually consumes:
 | `source` | Display / status label (`sourceFileLabel`) |
 | `plane.shape` | `[rows, cols]` for source plane decode |
 | `plane.axes` | Optional fill of `#msPerLine` / `#umPerPixel` (+ range twins) |
-| `channels[]` | Primary source channels: `index`, `byteLength`, `dataUrl` |
+| `channels[]` | Primary source channels: `index`, `dtype`, `byteOrder`, `encoding`, `byteLength`, `dataUrl` |
 | `reference` | `null` or `{ plane, channels[], lineRoi?, scanPath? }` for §5 only |
 
-Binary planes: `GET` each `dataUrl` as raw little-endian **float32**,
-row-major, length-checked against `byteLength` and
+Binary planes: `GET` each `dataUrl` as raw little-endian numeric data using
+the resource's normalized `dtype`, row-major, length-checked against `byteLength` and
 `plane.shape[0] * plane.shape[1]`. Server does not transpose.
 
 `header` is present in the API contract but is **not** used by the v1.18 load
@@ -276,8 +276,8 @@ if two or more (dual-channel clients: use index 0 and 1 only):
 then applyPlaneAxes(payload.plane)  // fills calibration inputs if DOM ids exist
 ```
 
-`planeToRowMajor` builds `out[r] = Float32Array` of length `cols` from a flat
-Float32Array — the same `raw[y][x]` layout the TIFF decoder feeds `setImage`.
+`planeToRowMajor` builds zero-copy `subarray()` row views over the decoded typed
+array — the same `raw[y][x]` layout the TIFF decoder feeds `setImage`.
 
 Calibration fill (`applyPlaneAxes`):
 

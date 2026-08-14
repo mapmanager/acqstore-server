@@ -42,7 +42,8 @@ def test_generic_client_can_open_download_reshape_and_delete(tmp_path: Path) -> 
 
     capabilities = client.get('/api/v2/capabilities')
     assert capabilities.status_code == 200
-    assert capabilities.json()['binary']['encoding'] == 'raw-f32-le'
+    assert capabilities.json()['binary']['encoding'] == 'raw-le'
+    assert 'uint16' in capabilities.json()['binary']['supportedDtypes']
 
     opened_response = client.post(
         '/api/v2/open',
@@ -52,22 +53,23 @@ def test_generic_client_can_open_download_reshape_and_delete(tmp_path: Path) -> 
     opened = opened_response.json()
 
     assert opened['plane']['shape'] == [7, 5]
-    assert opened['plane']['servedDtype'] == 'float32'
     assert opened['plane']['layout'] == 'row-major'
     assert [axis['arrayDimension'] for axis in opened['plane']['axes']] == [0, 1]
     assert [channel['index'] for channel in opened['channels']] == [2, 0]
 
-    expected_bytes = 7 * 5 * np.dtype('<f4').itemsize
+    expected_bytes = 7 * 5 * np.dtype('<u2').itemsize
     for channel, source_index in zip(opened['channels'], [2, 0], strict=True):
         assert channel['byteLength'] == expected_bytes
+        assert channel['dtype'] == 'uint16'
+        assert channel['byteOrder'] == 'little'
         binary = client.get(channel['dataUrl'])
         assert binary.status_code == 200
         assert binary.headers['content-type'].startswith('application/octet-stream')
         assert binary.headers['cache-control'] == 'no-store'
         assert len(binary.content) == channel['byteLength']
 
-        decoded = np.frombuffer(binary.content, dtype='<f4').reshape(opened['plane']['shape'])
-        np.testing.assert_array_equal(decoded, source[source_index].astype(np.float32))
+        decoded = np.frombuffer(binary.content, dtype='<u2').reshape(opened['plane']['shape'])
+        np.testing.assert_array_equal(decoded, source[source_index])
 
     session_id = opened['sessionId']
     metadata = client.get(f'/api/v2/sessions/{session_id}')

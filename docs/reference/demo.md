@@ -16,7 +16,7 @@ The demo intentionally exercises the open → display → replace-session baseli
 2. `GET /api/v2/sessions/{sessionId}`
 3. fetch each source `channels[].dataUrl`
 4. fetch each optional `reference.channels[].dataUrl`
-5. decode raw little-endian float32 data
+5. decode raw little-endian data using each resource's normalized dtype
 6. validate `byteLength` and `plane.shape`
 7. transpose immediately before canvas display
 8. optional reference `scanPath` / `lineRoi` overlay (display-only; `scanPath` is `{x,y}` arrays, `lineRoi` is `[x0,y0,x1,y1]` in reference pixel space — see [API contract](api.md#lineroi-and-scanpath-examples))

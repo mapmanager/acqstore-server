@@ -23,7 +23,7 @@ Browser demo (/demo/v2/ or archive monolith)
   │     ├─ dialogs.pick_acquisition_file()
   │     ├─ open_service.open_acquisition(path)   → OpenedAcquisition (NumPy planes)
   │     ├─ routes._register_opened()
-  │     │     ├─ encode_raw_f32_le() per channel  → bytes
+  │     │     ├─ encode_raw_le() per channel  → native-dtype little-endian bytes
   │     │     ├─ SessionStore.create(SessionBuffers)
   │     │     └─ OpenResponse JSON (header + plane + dataUrl links)
   │     │
@@ -33,9 +33,9 @@ Browser demo (/demo/v2/ or archive monolith)
   │
   ├─ for each channel / reference channel:
   │     GET  {channel.dataUrl}
-  │       → application/octet-stream  (raw f32 LE bytes from SessionStore)
-  │       → ArrayBuffer → Float32Array
-  │       → optional client transpose → canvas
+  │       → application/octet-stream  (raw native-dtype LE bytes from SessionStore)
+  │       → ArrayBuffer → dtype-selected TypedArray
+  │       → optional dtype-preserving client transpose → canvas
   │
   └─ DELETE /api/v2/sessions/{previousSessionId}  ← when opening a new file
 ```
@@ -45,7 +45,7 @@ Two payloads, not one:
 | Kind | Content-Type | What it carries |
 |------|--------------|-----------------|
 | Open / session JSON | `application/json` | metadata, header, shape, axes, URLs |
-| Plane bytes | `application/octet-stream` | row-major little-endian float32 samples |
+| Plane bytes | `application/octet-stream` | row-major native-dtype little-endian samples |
 
 Pixels are **never** embedded in the open JSON.
 
@@ -80,7 +80,8 @@ User click → `runOpen()`:
 const response = await fetch(resource.dataUrl, {cache:'no-store'});
 const buffer = await response.arrayBuffer();
 // assert buffer.byteLength === resource.byteLength
-const values = new Float32Array(buffer);
+const TypedArray = constructors[resource.dtype];
+const values = new TypedArray(buffer);
 // assert values.length === plane.shape[0] * plane.shape[1]
 ```
 
@@ -135,10 +136,10 @@ Internal models live in `v2/models.py` (snake_case, no URLs).
 
 ```text
 for each source channel:
-    channel_payloads[i] = encode_raw_f32_le(channel.array)
+    channel_payloads[i] = encode_raw_le(channel.array)
 
 for each reference channel (if any):
-    reference_payloads[i] = encode_raw_f32_le(channel.array)
+    reference_payloads[i] = encode_raw_le(channel.array)
 
 session_id = store.create(SessionBuffers(channels=..., reference_channels=...))
 
@@ -146,16 +147,16 @@ return OpenResponse(
     session_id,
     source={path, name, format, source_dtype, num_channels},
     header={shape, dims, sizes, dtype, num_channels, physical_units, ...},
-    plane={shape, served_dtype, encoding, layout, axes},
-    channels=[{index, name, byte_length, data_url}, ...],
-    reference= optional {plane, channels[{index, byte_length, data_url}], line_roi, scan_path},
+    plane={shape, layout, axes},
+    channels=[{index, name, dtype, byte_order, encoding, byte_length, data_url}, ...],
+    reference= optional {plane, channels[{index, dtype, byte_order, encoding, byte_length, data_url}], line_roi, scan_path},
 )
 ```
 
 Encoding (`v2/encoding.py`):
 
 ```python
-np.asarray(plane, dtype='<f4', order='C').tobytes(order='C')
+np.asarray(plane, dtype=plane.dtype.newbyteorder('<'), order='C').tobytes(order='C')
 ```
 
 Binary is **precomputed at open time** and held in memory. Later `.../data` GETs only look up those bytes.
@@ -167,9 +168,10 @@ Important `OpenResponse` pieces for image display:
 
 - `header` — AcqStore header snapshot (full acquisition dims/shape, not only the served 2-D plane)
 - `plane.shape` — `[rows, columns]` for the **served** 2-D plane
-- `plane.encoding` — `"raw-f32-le"`; `servedDtype` `"float32"`; `layout` `"row-major"`
+- `plane.layout` — `"row-major"`
+- `channels[].dtype` / `byteOrder` / `encoding` — normalized dtype, `"little"`, `"raw-le"`
 - `channels[].dataUrl` — e.g. `/api/v2/sessions/{id}/channels/{i}/data`
-- `channels[].byteLength` — `rows * cols * 4`
+- `channels[].byteLength` — `rows * cols * bytes-per-element(dtype)`
 - `reference` — same pattern under `/reference/channels/{i}/data`, plus optional scan path
 
 ---
@@ -198,7 +200,7 @@ Same body type via `store.get_reference_channel(...)`.
 Client reshape contract:
 
 ```text
-Float32Array length == plane.shape[0] * plane.shape[1]
+decoded TypedArray length == plane.shape[0] * plane.shape[1]
 index = row * columns + column   # row-major, dim0 then dim1
 ```
 
@@ -230,7 +232,7 @@ No disk cache of plane bytes; reopen = re-decode + re-encode.
 | JSON schema | `v2/schemas.py` | camelCase OpenAPI / response models |
 | Domain open | `v2/open_service.py` | AcqImage → `OpenedAcquisition` |
 | Domain models | `v2/models.py` | snake_case, NumPy planes, no URLs |
-| Binary encode | `v2/encoding.py` | 2-D → raw f32 LE bytes |
+| Binary encode | `v2/encoding.py` | 2-D → native-dtype raw LE bytes |
 | Session RAM | `v2/session_store.py` | TTL map of pre-encoded payloads |
 | Native picker | `dialogs.py` | macOS / tkinter file dialog |
 
@@ -239,11 +241,11 @@ No disk cache of plane bytes; reopen = re-decode + re-encode.
 ## 8. Mental model for Python → JS
 
 ```text
-NumPy 2-D array (any source dtype)
-  → encode_raw_f32_le  → bytes
+NumPy 2-D array (supported numeric dtype)
+  → encode_raw_le  → bytes + normalized dtype
   → FastAPI Response(application/octet-stream)
   → fetch().arrayBuffer()
-  → new Float32Array(buffer)
+  → new TypedArrayFor(resource.dtype)(buffer)
   → values[row * cols + col]
 ```
 

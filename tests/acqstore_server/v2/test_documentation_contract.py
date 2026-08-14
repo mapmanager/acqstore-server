@@ -19,9 +19,9 @@ def test_javascript_guide_covers_complete_v2_client_lifecycle() -> None:
         "`${API}/pick-and-open`",
         "`${API}/open`",
         "/sessions/${encodeURIComponent(sessionId)}",
-        "decodeFloat32LittleEndian",
-        "DataView",
-        "getFloat32(index * 4, true)",
+        "decodePlaneBuffer",
+        "resource.dtype",
+        "resource.byteOrder",
         "resource.byteLength",
         "plane.shape[0] * plane.shape[1]",
         "transposePlane",
@@ -49,7 +49,7 @@ def test_root_docs_define_one_clear_onboarding_path() -> None:
     assert "[Complete JavaScript client patterns](reference/javascript-client.md)" in roadmap
     assert "http://127.0.0.1:8767" in roadmap
     assert "uv run python -m acqstore_server" in roadmap
-    assert "decodeFloat32LittleEndian" in roadmap
+    assert "decodePlaneBuffer" in roadmap
     assert "server does **not** transpose" in roadmap
     assert "channels[].dataUrl" in roadmap
     assert '"error": "cancelled"' in roadmap

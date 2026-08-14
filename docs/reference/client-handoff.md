@@ -30,7 +30,7 @@ A correct baseline client must:
 - open through `/api/v2/pick-and-open` or `/api/v2/open`;
 - retain `sessionId` while using binary URLs;
 - validate binary byte length and sample count;
-- decode `raw-f32-le` explicitly;
+- validate `raw-le` / little-endian metadata and decode each resource's normalized `dtype`;
 - use `plane.shape` and `plane.axes` for geometry;
 - treat display transpose as a client decision;
 - display source (primary) planes and, when present, reference planes;

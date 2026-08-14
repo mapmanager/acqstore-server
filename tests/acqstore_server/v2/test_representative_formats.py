@@ -57,8 +57,9 @@ def test_server_serializes_transport_neutral_open_result(format_name: str) -> No
     for channel in payload['channels']:
         binary = client.get(channel['dataUrl'])
         assert binary.status_code == 200
-        decoded = np.frombuffer(binary.content, dtype='<f4').reshape(5, 4)
-        assert decoded.dtype == np.float32
+        assert channel['dtype'] == 'uint16'
+        decoded = np.frombuffer(binary.content, dtype='<u2').reshape(5, 4)
+        assert decoded.dtype == np.uint16
         assert decoded.shape == (5, 4)
 
 

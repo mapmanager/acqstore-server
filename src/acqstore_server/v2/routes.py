@@ -15,7 +15,11 @@ from acqstore.acq_image.supported_import_extensions import (
 )
 
 from acqstore_server.logging_setup import get_logger
-from acqstore_server.v2.encoding import encode_raw_f32_le
+from acqstore_server.v2.encoding import (
+    SUPPORTED_TRANSPORT_DTYPES,
+    UnsupportedTransportDtypeError,
+    encode_raw_le,
+)
 from acqstore_server.v2.errors import StableValidationRoute
 from acqstore_server.v2.models import OpenedAcquisition, ReferenceImageData
 from acqstore_server.v2.open_service import OpenServiceError, open_acquisition
@@ -23,6 +27,7 @@ from acqstore_server.v2.schemas import (
     ApiIndexResponse,
     ApiLinkResponse,
     AxisResponse,
+    BinaryEncodingResponse,
     CapabilitiesResponse,
     ChannelResponse,
     DeleteSessionResponse,
@@ -57,6 +62,7 @@ _ERROR_STATUS: dict[str, int] = {
     'calibration_unavailable': 422,
     'load_timeout': 504,
     'decode_failed': 500,
+    'unsupported_transport_dtype': 422,
 }
 
 
@@ -101,7 +107,7 @@ def _plane_response(
 def _reference_response(
     session_id: str,
     reference: ReferenceImageData,
-    payloads: dict[int, bytes],
+    payloads: dict[int, tuple[bytes, str]],
 ) -> ReferenceResponse:
     first = reference.channels[0]
     shape = (int(first.array.shape[0]), int(first.array.shape[1]))
@@ -116,7 +122,8 @@ def _reference_response(
         channels=[
             ReferenceChannelResponse(
                 index=channel.index,
-                byte_length=len(payloads[channel.index]),
+                dtype=payloads[channel.index][1],
+                byte_length=len(payloads[channel.index][0]),
                 data_url=(f'/api/v2/sessions/{session_id}/reference/channels/{channel.index}/data'),
             )
             for channel in reference.channels
@@ -127,14 +134,22 @@ def _reference_response(
 
 
 def _register_opened(opened: OpenedAcquisition, store: SessionStore) -> OpenResponse:
-    channel_payloads = {channel.index: encode_raw_f32_le(channel.array) for channel in opened.channels}
-    reference_payloads: dict[int, bytes] = {}
-    if opened.reference is not None:
-        reference_payloads = {channel.index: encode_raw_f32_le(channel.array) for channel in opened.reference.channels}
+    try:
+        channel_payloads = {
+            channel.index: encode_raw_le(channel.array) for channel in opened.channels
+        }
+        reference_payloads: dict[int, tuple[bytes, str]] = {}
+        if opened.reference is not None:
+            reference_payloads = {
+                channel.index: encode_raw_le(channel.array)
+                for channel in opened.reference.channels
+            }
+    except UnsupportedTransportDtypeError as exc:
+        raise OpenServiceError('unsupported_transport_dtype', str(exc)) from exc
     session_id = store.create(
         SessionBuffers(
-            channels=channel_payloads,
-            reference_channels=reference_payloads,
+            channels={index: payload[0] for index, payload in channel_payloads.items()},
+            reference_channels={index: payload[0] for index, payload in reference_payloads.items()},
         )
     )
     first = opened.channels[0]
@@ -168,7 +183,8 @@ def _register_opened(opened: OpenedAcquisition, store: SessionStore) -> OpenResp
             ChannelResponse(
                 index=channel.index,
                 name=channel.name,
-                byte_length=len(channel_payloads[channel.index]),
+                dtype=channel_payloads[channel.index][1],
+                byte_length=len(channel_payloads[channel.index][0]),
                 data_url=f'/api/v2/sessions/{session_id}/channels/{channel.index}/data',
             )
             for channel in opened.channels
@@ -378,6 +394,9 @@ def create_router(
         return CapabilitiesResponse(
             supported_import_extensions=list(get_supported_import_extensions()),
             allowed_import_extensions=list(get_allowed_import_extensions()),
+            binary=BinaryEncodingResponse(
+                supported_dtypes=list(SUPPORTED_TRANSPORT_DTYPES),
+            ),
             session_ttl_seconds=store.ttl_seconds,
         )
 
@@ -479,11 +498,12 @@ def create_router(
         '/sessions/{session_id}/channels/{channel_index}/data',
         summary='Download a source channel plane',
         description=(
-            'Return one row-major little-endian float32 plane. Reshape using the shape reported by the corresponding open response.'
+            'Return one row-major native-dtype plane in canonical little-endian '
+            'byte order. Decode using the metadata on the corresponding channel resource.'
         ),
         responses={
             200: {
-                'description': 'Raw little-endian float32 plane bytes.',
+                'description': 'Raw little-endian numeric plane bytes.',
                 'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}},
             },
             404: {'model': ErrorResponse},
@@ -511,10 +531,13 @@ def create_router(
     @router.get(
         '/sessions/{session_id}/reference/channels/{channel_index}/data',
         summary='Download a reference-image channel plane',
-        description=('Return one reference-image plane in row-major little-endian float32 encoding using AcqStore coordinate semantics.'),
+        description=(
+            'Return one reference-image plane in row-major native-dtype, canonical '
+            'little-endian encoding using AcqStore coordinate semantics.'
+        ),
         responses={
             200: {
-                'description': 'Raw little-endian float32 reference plane bytes.',
+                'description': 'Raw little-endian numeric reference plane bytes.',
                 'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}},
             },
             404: {'model': ErrorResponse},

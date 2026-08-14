@@ -62,20 +62,20 @@ def test_openapi_keeps_v2_json_models_camel_case() -> None:
     assert 'num_channels' not in header
 
     channel = schemas['ChannelResponse']['properties']
-    assert {'byteLength', 'dataUrl'} <= set(channel)
+    assert {'dtype', 'byteOrder', 'encoding', 'byteLength', 'dataUrl'} <= set(channel)
     assert 'byte_length' not in channel
     assert 'data_url' not in channel
 
     plane = schemas['PlaneResponse']['properties']
-    assert 'servedDtype' in plane
-    assert 'served_dtype' not in plane
+    assert 'layout' in plane
+    assert 'servedDtype' not in plane
 
     axis = schemas['AxisResponse']['properties']
     assert 'arrayDimension' in axis
     assert 'array_dimension' not in axis
 
     binary = schemas['BinaryEncodingResponse']['properties']
-    assert {'servedDtype', 'mediaType'} <= set(binary)
+    assert {'supportedDtypes', 'byteOrder', 'encoding', 'mediaType'} <= set(binary)
 
 
 def test_openapi_documents_binary_responses() -> None:

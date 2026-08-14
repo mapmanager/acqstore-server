@@ -50,7 +50,7 @@ For each configured format, the test verifies that a generic client can:
 1. open source channel `0`;
 2. read source and plane metadata;
 3. verify two-dimensional `Y, X` geometry and physical calibration;
-4. download raw little-endian float32 data;
+4. download raw canonical little-endian data using the resource dtype;
 5. validate byte length and reshape using `plane.shape`;
 6. inspect the live session;
 7. delete the session and confirm its binary URL expires.
