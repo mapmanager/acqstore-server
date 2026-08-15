@@ -20,6 +20,7 @@ from acqstore_server.constants import (
 from acqstore_server.dialogs import pick_acquisition_file
 from acqstore_server.logging_setup import ensure_logging, get_logger, log_file_path
 from acqstore_server.v2.demo import register_demo_routes as register_v2_demo_routes
+from acqstore_server.v2.dataset_routes import WebDatasetStore, create_dataset_router
 from acqstore_server.v2.open_service import open_acquisition
 from acqstore_server.v2.routes import (
     OpenAcquisitionFn,
@@ -40,6 +41,7 @@ def attach_api(
     app: Any,
     *,
     session_store: SessionStore | None = None,
+    dataset_store: WebDatasetStore | None = None,
     pick_file_fn: PickFileFn | None = None,
     open_fn: OpenAcquisitionFn = open_acquisition,
     include_root_json: bool = False,
@@ -59,8 +61,10 @@ def attach_api(
         The session store bound to the mounted router.
     """
     store = session_store or SessionStore()
+    web_dataset_store = dataset_store or WebDatasetStore(ttl_seconds=store.ttl_seconds)
     pick_file = pick_file_fn or pick_acquisition_file
     app.include_router(create_v2_router(store=store, pick_file=pick_file, open_fn=open_fn))
+    app.include_router(create_dataset_router(web_dataset_store))
     if mount_demo:
         register_v2_demo_routes(app)
     if include_root_json:
@@ -87,6 +91,7 @@ def attach_api(
 def create_app(
     *,
     session_store: SessionStore | None = None,
+    dataset_store: WebDatasetStore | None = None,
     pick_file_fn: PickFileFn | None = None,
     open_fn: OpenAcquisitionFn = open_acquisition,
 ) -> FastAPI:
@@ -119,10 +124,16 @@ def create_app(
         allow_credentials=False,
         allow_methods=['*'],
         allow_headers=['*'],
+        expose_headers=[
+            'X-AcqStore-Dtype',
+            'X-AcqStore-Byte-Order',
+            'X-AcqStore-Shape',
+        ],
     )
     attach_api(
         app,
         session_store=session_store,
+        dataset_store=dataset_store,
         pick_file_fn=pick_file_fn,
         open_fn=open_fn,
         include_root_json=True,

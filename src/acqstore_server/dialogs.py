@@ -64,6 +64,28 @@ def pick_acquisition_file(extensions: Sequence[str] | None = None) -> str | None
     return _pick_file_tkinter(exts)
 
 
+def pick_acquisition_folder() -> str | None:
+    """Show a native folder dialog and return an absolute path, or ``None``."""
+    if platform.system() == 'Darwin':
+        script = 'POSIX path of (choose folder with prompt "Open acquisition folder")'
+        try:
+            completed = subprocess.run(
+                ['osascript', '-e', script],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+        except FileNotFoundError as exc:
+            raise OpenServiceError('decode_failed', 'osascript not found') from exc
+        except subprocess.TimeoutExpired as exc:
+            raise OpenServiceError('decode_failed', 'Folder dialog timed out') from exc
+        if completed.returncode != 0 or not completed.stdout.strip():
+            return None
+        return str(Path(completed.stdout.strip()).expanduser().resolve(strict=False))
+    return _pick_folder_tkinter()
+
+
 def _pick_file_macos(extensions: Sequence[str]) -> str | None:
     """Open macOS ``choose file`` via osascript.
 
@@ -142,6 +164,29 @@ def _pick_file_tkinter(extensions: Sequence[str]) -> str | None:
     finally:
         root.destroy()
 
+    if not selected:
+        return None
+    return str(Path(selected).expanduser().resolve(strict=False))
+
+
+def _pick_folder_tkinter() -> str | None:
+    """Open the platform tkinter folder dialog."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception as exc:  # noqa: BLE001
+        raise OpenServiceError('decode_failed', f'tkinter folder dialog unavailable: {exc}') from exc
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes('-topmost', True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        selected = filedialog.askdirectory(title='Open acquisition folder')
+    finally:
+        root.destroy()
     if not selected:
         return None
     return str(Path(selected).expanduser().resolve(strict=False))
