@@ -14,14 +14,24 @@ It is intended for thin browser clients such as CloudScope Web.
 4. Fetch image planes from the image `href`, passing `channel`, `z`, `t`, and
    `level=0`. Plane bytes are little-endian and described by the
    `X-AcqStore-Dtype`, `X-AcqStore-Byte-Order`, and `X-AcqStore-Shape` headers.
-5. `DELETE /api/v2/datasets/{dataset_id}` when the client switches or closes the
-   dataset. Idle sessions also expire.
+5. Read each manifest row's optional `load_state` to show whether primary pixels
+   and analysis CSV data are currently resident.
+6. Explicitly release one image with
+   `DELETE /api/v2/datasets/{dataset_id}/images/{image_id}/loaded-data`.
+7. `DELETE /api/v2/datasets/{dataset_id}` when the client switches or closes the
+   dataset.
 
 `POST /api/v2/datasets/open` provides the same operation for trusted local
 clients that already have a server-visible path. Browser picker responses expose
 only an opaque dataset ID and resource URLs; they do not return the selected
 local path.
 
-The first implementation eagerly loads image and analysis data, matching static
-export behavior. Lazy hydration, remote-server security, and broader session
-redesign remain separate work.
+Collection open reads file headers and JSON sidecars with primary pixels and
+analysis CSV tables unloaded. Plane and analysis endpoints ensure their own
+resources on demand. Loaded resources remain resident across image selection
+changes until explicitly unloaded or the dataset is closed.
+
+Dataset expiration is disabled by default because the local viewer uses explicit
+resource ownership. Deployments that require abandoned-session eviction may set
+`ACQSTORE_WEB_DATASET_TTL_SECONDS` to a positive sliding idle timeout. Setting it
+to `0` or leaving it unset disables expiration.

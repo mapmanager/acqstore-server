@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -22,7 +22,7 @@ from acqstore.acq_image.web_export import (
     build_acq_image_document,
     build_analysis_document,
     build_dataset_document,
-    build_dataset_image_index,
+    build_dataset_image_index_from_acq_image,
     completed_analyses,
     web_image_id,
 )
@@ -51,24 +51,40 @@ class _DatasetEntry:
     images: AcqImageList
     by_id: dict[str, AcqImage]
     manifest: dict[str, object]
-    expires_at: float
+    image_locks: dict[str, threading.RLock] = field(default_factory=dict)
+    expires_at: float | None = None
+    closed: bool = False
 
 
 class WebDatasetStore:
     """Thread-safe TTL store for loaded AcqImageList web sessions."""
 
-    def __init__(self, ttl_seconds: float = 600.0) -> None:
-        self.ttl_seconds = float(ttl_seconds)
+    def __init__(self, ttl_seconds: float | None = None) -> None:
+        if ttl_seconds is not None and ttl_seconds <= 0:
+            raise ValueError('ttl_seconds must be positive or None')
+        self.ttl_seconds = None if ttl_seconds is None else float(ttl_seconds)
         self._lock = threading.Lock()
         self._entries: dict[str, _DatasetEntry] = {}
 
     def create(self, path: str, *, kind: str, folder_depth: int) -> tuple[str, tuple[object, ...]]:
+        def build_unloaded(file_path: str) -> AcqImage:
+            image = AcqImage(
+                file_path,
+                load_images=False,
+                load_analysis_csv=False,
+            )
+            # Some formats inspect reference attachments while reading headers.
+            # Release those decoded caches before retaining the collection.
+            image.images.unload_reference_data()
+            return image
+
         result = AcqImageList.load_safe(
             path,
             kind=PathKind(kind),
             folder_depth=folder_depth,
-            load_images=True,
-            load_analysis_csv=True,
+            load_images=False,
+            load_analysis_csv=False,
+            file_factory=build_unloaded,
         )
         dataset_id = secrets.token_hex(16)
         source_root = result.acq_image_list.source_root_path
@@ -77,10 +93,9 @@ class WebDatasetStore:
         for image in result.acq_image_list:
             image_id = web_image_id(image, source_root=source_root)
             by_id[image_id] = image
-            detail = _image_document(dataset_id, image_id, image)
             rows.append(
-                build_dataset_image_index(
-                    detail,
+                build_dataset_image_index_from_acq_image(
+                    image,
                     image_id=image_id,
                     href=f'/api/v2/datasets/{dataset_id}/images/{image_id}',
                 )
@@ -91,27 +106,68 @@ class WebDatasetStore:
             images=result.acq_image_list,
             by_id=by_id,
             manifest=manifest,
-            expires_at=time.monotonic() + self.ttl_seconds,
+            image_locks={image_id: threading.RLock() for image_id in by_id},
+            expires_at=self._new_expiration(),
         )
+        expired: list[_DatasetEntry]
         with self._lock:
-            self._purge()
+            expired = self._take_expired_unlocked()
             self._entries[dataset_id] = entry
+        self._cleanup_entries(expired)
         return dataset_id, tuple(result.warnings)
 
     def get(self, dataset_id: str) -> _DatasetEntry | None:
+        expired: list[_DatasetEntry]
         with self._lock:
-            self._purge()
-            return self._entries.get(dataset_id)
+            expired = self._take_expired_unlocked()
+            entry = self._entries.get(dataset_id)
+            if entry is not None:
+                entry.expires_at = self._new_expiration()
+        self._cleanup_entries(expired)
+        return entry
 
     def delete(self, dataset_id: str) -> bool:
+        expired: list[_DatasetEntry]
         with self._lock:
-            self._purge()
-            return self._entries.pop(dataset_id, None) is not None
+            expired = self._take_expired_unlocked()
+            entry = self._entries.pop(dataset_id, None)
+            if entry is not None:
+                entry.closed = True
+        self._cleanup_entries(expired)
+        if entry is None:
+            return False
+        self._cleanup_entry(entry)
+        return True
 
-    def _purge(self) -> None:
+    def _new_expiration(self) -> float | None:
+        return None if self.ttl_seconds is None else time.monotonic() + self.ttl_seconds
+
+    def _take_expired_unlocked(self) -> list[_DatasetEntry]:
+        if self.ttl_seconds is None:
+            return []
         now = time.monotonic()
-        for key in [key for key, entry in self._entries.items() if entry.expires_at <= now]:
-            del self._entries[key]
+        keys = [
+            key
+            for key, entry in self._entries.items()
+            if entry.expires_at is not None and entry.expires_at <= now
+        ]
+        entries = [self._entries.pop(key) for key in keys]
+        for entry in entries:
+            entry.closed = True
+        return entries
+
+    @staticmethod
+    def _cleanup_entry(entry: _DatasetEntry) -> None:
+        entry.closed = True
+        for image_id, image in entry.by_id.items():
+            with entry.image_locks[image_id]:
+                image.unload_lazy_data()
+                image.images.unload_reference_data()
+
+    @classmethod
+    def _cleanup_entries(cls, entries: list[_DatasetEntry]) -> None:
+        for entry in entries:
+            cls._cleanup_entry(entry)
 
 
 def _analysis_links(dataset_id: str, image_id: str, analysis: object) -> dict[str, object]:
@@ -181,18 +237,48 @@ def create_dataset_router(store: WebDatasetStore) -> APIRouter:
             raise HTTPException(status_code=404, detail='Dataset session not found')
         return entry
 
-    @router.get('/{dataset_id}/manifest')
-    def manifest(dataset_id: str) -> dict[str, object]:
-        return entry_or_404(dataset_id).manifest
-
-    @router.get('/{dataset_id}/images/{image_id}')
-    def image_document(dataset_id: str, image_id: str) -> dict[str, object]:
-        image = entry_or_404(dataset_id).by_id.get(image_id)
+    def image_or_404(dataset_id: str, image_id: str) -> tuple[_DatasetEntry, AcqImage]:
+        entry = entry_or_404(dataset_id)
+        image = entry.by_id.get(image_id)
         if image is None:
             from fastapi import HTTPException
 
             raise HTTPException(status_code=404, detail='Image not found')
-        return _image_document(dataset_id, image_id, image)
+        return entry, image
+
+    def load_state(image: AcqImage) -> dict[str, bool]:
+        return {
+            'pixels': image.images_loaded or image.images.reference_data_loaded,
+            'analysisCsv': image.analysis_csv_loaded,
+        }
+
+    def ensure_analysis_csv(image: AcqImage) -> None:
+        if not image.analysis_csv_loaded:
+            image.load_analysis_csv()
+
+    def ensure_open(entry: _DatasetEntry) -> None:
+        if entry.closed:
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=404, detail='Dataset session not found')
+
+    @router.get('/{dataset_id}/manifest')
+    def manifest(dataset_id: str) -> dict[str, object]:
+        entry = entry_or_404(dataset_id)
+        payload = dict(entry.manifest)
+        payload['images'] = [
+            {**row, 'load_state': load_state(entry.by_id[str(row['id'])])}
+            for row in entry.manifest['images']
+        ]
+        return payload
+
+    @router.get('/{dataset_id}/images/{image_id}')
+    def image_document(dataset_id: str, image_id: str) -> dict[str, object]:
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            ensure_analysis_csv(image)
+            return {**_image_document(dataset_id, image_id, image), 'load_state': load_state(image)}
 
     @router.get('/{dataset_id}/images/{image_id}/planes')
     def plane(
@@ -203,13 +289,12 @@ def create_dataset_router(store: WebDatasetStore) -> APIRouter:
         t: int = Query(default=0, ge=0),
         level: int = Query(default=0, ge=0),
     ) -> Response:
-        image = entry_or_404(dataset_id).by_id.get(image_id)
-        if image is None:
-            from fastapi import HTTPException
-
-            raise HTTPException(status_code=404, detail='Image not found')
-        values = image.pixels.get_plane(t=t, c=channel, z=z, level=level)
-        payload, dtype = encode_raw_le(values)
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            image.load_images()
+            values = image.pixels.get_plane(t=t, c=channel, z=z, level=level)
+            payload, dtype = encode_raw_le(values)
         return Response(
             payload,
             media_type='application/octet-stream',
@@ -227,14 +312,16 @@ def create_dataset_router(store: WebDatasetStore) -> APIRouter:
         image_id: str,
         channel: int = Query(default=0, ge=0),
     ) -> Response:
-        image = entry_or_404(dataset_id).by_id.get(image_id)
-        reference = None if image is None else image.images.reference_image
-        if reference is None:
-            from fastapi import HTTPException
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            reference = image.images.reference_image
+            if reference is None:
+                from fastapi import HTTPException
 
-            raise HTTPException(status_code=404, detail='Reference image not found')
-        values = reference.get_plane(channel=channel)
-        payload, dtype = encode_raw_le(values)
+                raise HTTPException(status_code=404, detail='Reference image not found')
+            values = reference.get_plane(channel=channel)
+            payload, dtype = encode_raw_le(values)
         return Response(
             payload,
             media_type='application/octet-stream',
@@ -248,37 +335,56 @@ def create_dataset_router(store: WebDatasetStore) -> APIRouter:
 
     @router.get('/{dataset_id}/images/{image_id}/analyses/{analysis_id}/plot.csv')
     def plot_csv(dataset_id: str, image_id: str, analysis_id: str) -> Response:
-        image = entry_or_404(dataset_id).by_id.get(image_id)
-        if image is None:
-            from fastapi import HTTPException
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            ensure_analysis_csv(image)
+            analysis = analysis_or_404(image, analysis_id)
+            return Response(analysis_plot_csv(analysis), media_type='text/csv')
 
-            raise HTTPException(status_code=404, detail='Image not found')
+    def analysis_or_404(image: AcqImage, analysis_id: str) -> object:
         for analysis in completed_analyses(image):
             if build_analysis_document(analysis)['id'] == analysis_id:
-                return Response(analysis_plot_csv(analysis), media_type='text/csv')
+                return analysis
         from fastapi import HTTPException
 
         raise HTTPException(status_code=404, detail='Analysis not found')
 
-    def analysis_or_404(dataset_id: str, image_id: str, analysis_id: str) -> object:
-        image = entry_or_404(dataset_id).by_id.get(image_id)
-        if image is not None:
-            for analysis in completed_analyses(image):
-                if build_analysis_document(analysis)['id'] == analysis_id:
-                    return analysis
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=404, detail='Analysis not found')
+    @router.delete('/{dataset_id}/images/{image_id}/loaded-data')
+    def unload_image_data(
+        dataset_id: str,
+        image_id: str,
+        pixels: bool = True,
+        analysis_csv: bool = Query(default=True, alias='analysisCsv'),
+    ) -> dict[str, object]:
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            if analysis_csv:
+                image.unload_analysis_csv()
+            if pixels:
+                image.unload_images()
+                image.images.unload_reference_data()
+            state = load_state(image)
+        return {'ok': True, 'datasetId': dataset_id, 'imageId': image_id, 'loadState': state}
 
     @router.get('/{dataset_id}/images/{image_id}/analyses/{analysis_id}/table.csv')
     def table_csv(dataset_id: str, image_id: str, analysis_id: str) -> Response:
-        analysis = analysis_or_404(dataset_id, image_id, analysis_id)
-        return Response(analysis_table_csv(analysis), media_type='text/csv')
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            ensure_analysis_csv(image)
+            analysis = analysis_or_404(image, analysis_id)
+            return Response(analysis_table_csv(analysis), media_type='text/csv')
 
     @router.get('/{dataset_id}/images/{image_id}/analyses/{analysis_id}/peaks.csv')
     def peaks_csv(dataset_id: str, image_id: str, analysis_id: str) -> Response:
-        analysis = analysis_or_404(dataset_id, image_id, analysis_id)
-        return Response(analysis_peaks_csv(analysis), media_type='text/csv')
+        entry, image = image_or_404(dataset_id, image_id)
+        with entry.image_locks[image_id]:
+            ensure_open(entry)
+            ensure_analysis_csv(image)
+            analysis = analysis_or_404(image, analysis_id)
+            return Response(analysis_peaks_csv(analysis), media_type='text/csv')
 
     @router.delete('/{dataset_id}')
     def delete_dataset(dataset_id: str) -> dict[str, object]:

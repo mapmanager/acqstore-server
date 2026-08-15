@@ -37,6 +37,17 @@ def _env_true(name: str, default: str = '0') -> bool:
     return os.environ.get(name, default).strip().lower() in _TRUE
 
 
+def _web_dataset_ttl_seconds() -> float | None:
+    """Return the optional web-dataset idle TTL; disabled by default."""
+    raw = os.environ.get('ACQSTORE_WEB_DATASET_TTL_SECONDS', '').strip()
+    if not raw or raw == '0':
+        return None
+    value = float(raw)
+    if value <= 0:
+        raise ValueError('ACQSTORE_WEB_DATASET_TTL_SECONDS must be positive or 0')
+    return value
+
+
 def attach_api(
     app: Any,
     *,
@@ -61,7 +72,9 @@ def attach_api(
         The session store bound to the mounted router.
     """
     store = session_store or SessionStore()
-    web_dataset_store = dataset_store or WebDatasetStore(ttl_seconds=store.ttl_seconds)
+    web_dataset_store = dataset_store or WebDatasetStore(
+        ttl_seconds=_web_dataset_ttl_seconds()
+    )
     pick_file = pick_file_fn or pick_acquisition_file
     app.include_router(create_v2_router(store=store, pick_file=pick_file, open_fn=open_fn))
     app.include_router(create_dataset_router(web_dataset_store))
