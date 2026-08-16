@@ -35,3 +35,12 @@ Dataset expiration is disabled by default because the local viewer uses explicit
 resource ownership. Deployments that require abandoned-session eviction may set
 `ACQSTORE_WEB_DATASET_TTL_SECONDS` to a positive sliding idle timeout. Setting it
 to `0` or leaving it unset disables expiration.
+
+## Existing web exports
+
+`POST /api/v2/web-exports/pick` opens a native folder picker for an existing
+AcqStore Web Dataset v1 export. The selected directory must contain
+`dataset.json` directly. The response provides an opaque `manifestUrl`; relative
+JSON, CSV, and OME-Zarr resources are served beneath that URL with byte-range
+support. Requests are contained to the selected root, including after symlink
+resolution. `DELETE /api/v2/web-exports/{export_id}` closes the serving session.

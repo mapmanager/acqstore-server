@@ -27,6 +27,7 @@ from acqstore_server.v2.routes import (
     create_router as create_v2_router,
 )
 from acqstore_server.v2.session_store import SessionStore
+from acqstore_server.v2.web_export_routes import WebExportStore, create_web_export_router
 
 _TRUE = {'1', 'true', 'yes', 'y', 'on'}
 
@@ -53,6 +54,7 @@ def attach_api(
     *,
     session_store: SessionStore | None = None,
     dataset_store: WebDatasetStore | None = None,
+    web_export_store: WebExportStore | None = None,
     pick_file_fn: PickFileFn | None = None,
     open_fn: OpenAcquisitionFn = open_acquisition,
     include_root_json: bool = False,
@@ -75,9 +77,11 @@ def attach_api(
     web_dataset_store = dataset_store or WebDatasetStore(
         ttl_seconds=_web_dataset_ttl_seconds()
     )
+    export_store = web_export_store or WebExportStore()
     pick_file = pick_file_fn or pick_acquisition_file
     app.include_router(create_v2_router(store=store, pick_file=pick_file, open_fn=open_fn))
     app.include_router(create_dataset_router(web_dataset_store))
+    app.include_router(create_web_export_router(export_store))
     if mount_demo:
         register_v2_demo_routes(app)
     if include_root_json:
@@ -105,6 +109,7 @@ def create_app(
     *,
     session_store: SessionStore | None = None,
     dataset_store: WebDatasetStore | None = None,
+    web_export_store: WebExportStore | None = None,
     pick_file_fn: PickFileFn | None = None,
     open_fn: OpenAcquisitionFn = open_acquisition,
 ) -> FastAPI:
@@ -147,6 +152,7 @@ def create_app(
         app,
         session_store=session_store,
         dataset_store=dataset_store,
+        web_export_store=web_export_store,
         pick_file_fn=pick_file_fn,
         open_fn=open_fn,
         include_root_json=True,
