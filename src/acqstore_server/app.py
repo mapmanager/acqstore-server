@@ -278,7 +278,7 @@ def main_uvicorn() -> None:
 
     controller = ServerController()
     try:
-        status = controller.start(host=host, port=port, app=app)
+        status = controller.start(host=host, port=port, app=create_app())
     except Exception as exc:  # noqa: BLE001 — CLI surfaces typed runtime errors
         if isinstance(exc, PortInUseError):
             logger.error('Port %s already in use: %s', port, exc)
@@ -516,5 +516,6 @@ def main() -> None:
         main_uvicorn()
 
 
-# ASGI target for ``uvicorn acqstore_server.app:app``.
-app = create_app()
+# No module-level app: importing this module (as embedders such as CloudScope
+# do, via ``ServerController``) must not build an app.
+# ASGI target: ``uvicorn --factory acqstore_server.app:create_app``.
