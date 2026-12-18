@@ -16,13 +16,14 @@ Local layout:
 └── acqstore-server/    # this repository
 ```
 
-`pyproject.toml` maps `acqstore` to `../acqstore` via `[tool.uv.sources]`. GitHub Actions check out a pinned AcqStore commit as a sibling of this repository.
+`pyproject.toml` maps `acqstore` to `../acqstore` via `[tool.uv.sources]`. GitHub Actions check out AcqStore `main` as a sibling of this repository.
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.14+ (see `.python-version`)
 - [uv](https://docs.astral.sh/uv/)
 - Sibling `../acqstore` checkout
+- NiceGUI 4.2+ for the desktop status window (installed by `uv sync`)
 
 ## Install (development)
 

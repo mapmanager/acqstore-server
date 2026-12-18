@@ -39,7 +39,7 @@ dependencies = [
 [project.optional-dependencies]
 # NiceGUI status window / packaged .app. Embedders (e.g. CloudScope) use core only.
 desktop = [
-    "nicegui>=3.19.0,<4",
+    "nicegui>=4.2.0",
     "pywebview>=6.2.1",
 ]
 
@@ -52,12 +52,12 @@ dev = [
     "pytest>=8.4.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.11",
-    # FastAPI TestClient; also useful for local smoke checks.
-    "httpx>=0.27.0",
+    # FastAPI TestClient (Starlette 1.11+ deprecates httpx in favor of httpx2).
+    "httpx2>=2.18.1",
 ]
 # Local dogfood / tests that import status_ui (mirrors [desktop] extra for uv sync).
 desktop = [
-    "nicegui>=3.19.0,<4",
+    "nicegui>=4.2.0",
     "pywebview>=6.2.1",
 ]
 build = [
