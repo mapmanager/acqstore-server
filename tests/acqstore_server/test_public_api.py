@@ -40,7 +40,7 @@ def test_public_exports_match_dunder_all() -> None:
 
 
 def test_core_package_import_does_not_load_nicegui_in_subprocess() -> None:
-    """Fresh interpreter: importing must not pull NiceGUI or build an ASGI app."""
+    """Fresh interpreter: importing must not pull NiceGUI, build an app, or start logging."""
     script = textwrap.dedent(
         """
         import sys
@@ -50,9 +50,12 @@ def test_core_package_import_does_not_load_nicegui_in_subprocess() -> None:
         assert "nicegui" not in sys.modules, sorted(sys.modules)
         assert ServerController.__name__ == "ServerController"
 
-        # Importing must not build an ASGI app (the server builds one when it starts).
+        # Importing must have no side effects: the server builds its app and
+        # configures logging only when it starts.
+        import logging
         import acqstore_server.app
         assert not hasattr(acqstore_server.app, "app")
+        assert logging.getLogger("acqstore_server").handlers == []
         print("ok")
         """
     )

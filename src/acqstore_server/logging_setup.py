@@ -71,13 +71,18 @@ def log_file_path() -> Path:
 def get_logger(name: str | None = None) -> logging.Logger:
     """Return a child logger under ``acqstore_server``.
 
+    Does not configure handlers: modules call this at import time, and importing
+    the package (as embedders such as CloudScope do) must stay side-effect free.
+    Server entry points (``ServerController.start``, ``create_app``, the CLI and
+    desktop mains) call :func:`ensure_logging`. Records logged before that
+    propagate to the host application's logging.
+
     Args:
         name: Optional suffix (e.g. ``open_service``). Pass ``None`` for root.
 
     Returns:
-        Configured logger instance.
+        Logger instance.
     """
-    ensure_logging()
     if name:
         return logging.getLogger(f'{_LOGGER_NAME}.{name}')
     return logging.getLogger(_LOGGER_NAME)

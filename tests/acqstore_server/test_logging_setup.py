@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from acqstore_server.logging_setup import (
     clear_ui_log,
+    ensure_logging,
     get_logger,
     get_ui_log_text,
     log_dir,
@@ -24,6 +25,7 @@ def test_get_logger_logs_without_error() -> None:
 
 
 def test_ui_log_buffer_receives_logger_lines() -> None:
+    ensure_logging()  # Entry points configure logging; get_logger alone does not.
     clear_ui_log()
     logger = get_logger('ui_buffer_test')
     marker = 'ui-log-buffer-marker-xyz'
