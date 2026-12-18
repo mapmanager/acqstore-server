@@ -58,7 +58,10 @@ def test_v2_demo_file_exists_and_exercises_client_lifecycle() -> None:
     set_views = sources.split('setViews(nextViews)', 1)[1].split('reset()', 1)[0]
     assert 'mountGroupLayout' not in set_views
     assert 'redrawGroupDisplay' not in set_views
-    assert 'mountContrastPanels' in set_views
+    # setViews only resets per-view display state; each card builds its own
+    # contrast controls in layout.js.
+    assert 'view.display = {lut: defaultLutForChannelIndex(view.channelIndex), min, max}' in set_views
+    assert 'contrastUi.createContrastRow(view)' in sources
 
     assert '`${API}/health`' not in sources
     assert '`${API}/capabilities`' not in sources
@@ -105,7 +108,10 @@ def test_v2_demo_file_exists_and_exercises_client_lifecycle() -> None:
     assert 'id="closeBtn"' not in index_html
     assert 'id="serverInfo"' not in index_html
     assert "label: `Channel ${resource.index}`" in sources
-    assert 'Channel ${first.channelIndex} (${lutDisplayLabel(first.display?.lut)})' in sources
+    # Composite cards show one contrast row (label + LUT select) per channel.
+    assert 'contrastUi.createContrastRow(first)' in sources
+    assert 'contrastUi.createContrastRow(second)' in sources
+    assert 'channelLabel.textContent = view.label' in sources
     assert 'function sampleLutRgb(lutName, t)' in sources
     assert 'function defaultLutForChannelIndex(channelIndex)' in sources
     assert "return 'green'" in sources
@@ -132,8 +138,9 @@ def test_v2_demo_file_exists_and_exercises_client_lifecycle() -> None:
     assert 'scanPathPoints(reference.scanPath, reference.lineRoi)' in sources
     assert "contrastController.redrawGroup('reference')" in sources
     assert 'function createContrastController(elements, redrawView)' in sources
-    assert 'id="sourceContrast"' in index_html
-    assert 'id="referenceContrast"' in index_html
+    # Contrast rows live in each card toolbar and share one range popover.
+    assert 'id="rangePopover"' in index_html
+    assert 'id="rangeLog" type="checkbox" checked' in index_html
     assert 'id="contrastTarget"' not in index_html
     assert 'id="contrastCard"' not in index_html
     assert 'id="contrastLut"' not in index_html
@@ -142,9 +149,10 @@ def test_v2_demo_file_exists_and_exercises_client_lifecycle() -> None:
     assert 'id="rangeMax"' in index_html
     assert 'id="rangeAuto"' in index_html
     assert 'function createContrastController(elements, redrawView)' in sources
-    assert 'mountContrastPanels' in sources
+    assert 'function createContrastRow(view)' in sources
     assert 'contrast-row' in sources
-    assert 'Math.log1p(count) / Math.log1p(maxCount)' in sources
+    # Log-scaled histogram is the default but can be toggled off.
+    assert '(useLog ? Math.log1p(count) : count) / maxFrac' in sources
     assert 'const LUT_TABLES = buildLutTables()' in sources
     assert 'lutColor(normalized, display.lut)' not in sources
     assert 'Drag the dark and light handles' not in sources
