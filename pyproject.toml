@@ -18,14 +18,14 @@ keywords = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Image Processing",
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     # Sibling source dependency; not published to PyPI. Mapped in [tool.uv.sources].
     "acqstore",
@@ -92,7 +92,7 @@ source = ["acqstore_server"]
 
 [tool.ruff]
 line-length = 140
-target-version = "py312"
+target-version = "py314"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
